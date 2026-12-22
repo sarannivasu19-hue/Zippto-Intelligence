@@ -1,0 +1,26 @@
+# Python / Virtual environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Raw and private customer data (excluded from public GitHub)
+zippto_Dataset(Exracted)/
+zippto_12_questions.txt
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+
+# Secrets and local config
+.env
+.streamlit/secrets.toml
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
