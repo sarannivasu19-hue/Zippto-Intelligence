@@ -1,0 +1,81 @@
+{
+  "raw_rows": 340249,
+  "raw_utc_rows": 102224,
+  "city_spellings_fixed": 102359,
+  "raw_refund_rows": 10128,
+  "duplicate_refund_rows_removed": 123,
+  "unique_refund_rows": 10005,
+  "duplicate_order_rows_removed": 3579,
+  "total_duplicate_rows_removed": 3702,
+  "test_orders_removed": 900,
+  "cancelled_orders_removed": 8661,
+  "invalid_rows_removed": 0,
+  "final_cleaned_delivered_orders": 316981,
+  "since_launch_delivered_orders": 173726,
+  "audit_steps": [
+    {
+      "step": "01_raw_load",
+      "rows_before": 340249,
+      "affected_rows": 0,
+      "removed_rows": 0,
+      "rows_after": 340249,
+      "notes": "Loaded raw orders.csv (read-only)"
+    },
+    {
+      "step": "02_timestamp_ist_conversion",
+      "rows_before": 340249,
+      "affected_rows": 102224,
+      "removed_rows": 0,
+      "rows_after": 340249,
+      "notes": "Converted legacy_pos UTC ('Z') timestamps to Asia/Kolkata IST"
+    },
+    {
+      "step": "03_city_standardization",
+      "rows_before": 340249,
+      "affected_rows": 102359,
+      "removed_rows": 0,
+      "rows_after": 340249,
+      "notes": "Standardized city spellings (e.g., mumbai/Bombay -> Mumbai, BLR/Bangalore -> Bengaluru)"
+    },
+    {
+      "step": "04_separate_refund_rows",
+      "rows_before": 340249,
+      "affected_rows": 10128,
+      "removed_rows": 10128,
+      "rows_after": 330121,
+      "notes": "Separated negative REFUNDED rows (-R) into supporting refunds table"
+    },
+    {
+      "step": "05_deduplicate_orders",
+      "rows_before": 330121,
+      "affected_rows": 3579,
+      "removed_rows": 3579,
+      "rows_after": 326542,
+      "notes": "Removed 3579 duplicate order rows (plus 123 duplicate refund rows = 3702 total duplicates)"
+    },
+    {
+      "step": "06_remove_test_orders",
+      "rows_before": 326542,
+      "affected_rows": 900,
+      "removed_rows": 900,
+      "rows_after": 325642,
+      "notes": "Removed rows with is_test == True"
+    },
+    {
+      "step": "07_keep_delivered_only",
+      "rows_before": 325642,
+      "affected_rows": 8661,
+      "removed_rows": 8661,
+      "rows_after": 316981,
+      "notes": "Removed CANCELLED / non-delivered orders"
+    },
+    {
+      "step": "08_validate_values_and_fk",
+      "rows_before": 316981,
+      "affected_rows": 0,
+      "removed_rows": 0,
+      "rows_after": 316981,
+      "notes": "Validated non-null timestamps, positive GMV/delivery times, non-negative fees/discounts, and FK integrity"
+    }
+  ]
+}
