@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Zippto LocalStorage Bridge</title>
+</head>
+<body style="margin:0;padding:0;overflow:hidden;height:0;">
+<script>
+  (function () {
+    let lastActionKey = null;
+    let lastSavedPayload = null;
+
+    function sendMsg(type, data) {
+      window.parent.postMessage(
+        Object.assign({ isStreamlitMessage: true, type: type }, data),
+        "*"
+      );
+    }
+
+    function getStorage() {
+      try {
+        if (window.parent && window.parent.localStorage) {
+          const testKey = "__zippto_ls_test__";
+          window.parent.localStorage.setItem(testKey, "1");
+          window.parent.localStorage.removeItem(testKey);
+          return window.parent.localStorage;
+        }
+      } catch (e) {}
+      try {
+        const testKey = "__zippto_ls_test__";
+        window.localStorage.setItem(testKey, "1");
+        window.localStorage.removeItem(testKey);
+        return window.localStorage;
+      } catch (e) {}
+      return null;
+    }
+
+    window.addEventListener("message", function (event) {
+      const msg = event.data;
+      if (!msg || msg.type !== "streamlit:render") return;
+      const args = msg.args || {};
+      const action = args.action || "load";
+      const storageKey = args.storage_key || "zippto_intelligence_filters_v1";
+      const payload = args.payload || "";
+      const storage = getStorage();
+
+      if (action === "load") {
+        const loadKey = "load:" + storageKey;
+        if (lastActionKey !== loadKey) {
+          lastActionKey = loadKey;
+          let raw = null;
+          let available = false;
+          if (storage) {
+            available = true;
+            try {
+              raw = storage.getItem(storageKey);
+            } catch (e) {
+              raw = null;
+            }
+          }
+          sendMsg("streamlit:setComponentValue", {
+            value: { status: "loaded", available: available, raw: raw },
+            dataType: "json",
+          });
+        }
+      } else if (action === "save") {
+        lastActionKey = "save:" + storageKey;
+        if (storage && payload && payload !== lastSavedPayload) {
+          try {
+            storage.setItem(storageKey, payload);
+            lastSavedPayload = payload;
+          } catch (e) {}
+        }
+      }
+    });
+
+    sendMsg("streamlit:componentReady", { apiVersion: 1 });
+    sendMsg("streamlit:setFrameHeight", { height: 0 });
+  })();
+</script>
+</body>
+</html>

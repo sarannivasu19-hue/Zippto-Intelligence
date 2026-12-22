@@ -4,27 +4,47 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
+
+_DASHBOARD_DIR = Path(__file__).resolve().parent
+if str(_DASHBOARD_DIR) not in sys.path:
+    sys.path.insert(0, str(_DASHBOARD_DIR))
 
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
+
+from filter_state import (
+    HOUR_BAND_ORDER,
+    PERIOD_OPTIONS,
+    STORAGE_KEY,
+    default_filter_state,
+    serialize_filter_state,
+    validate_filter_state,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
 PUBLIC_DIR = PROJECT_ROOT / "data" / "public"
 REPORTS_DIR = PROJECT_ROOT / "reports"
 
-HOUR_BAND_ORDER = [
-    "00-03 (Night)",
-    "04-07",
-    "08-11",
-    "12-15",
-    "16-19",
-    "20-23",
-]
+_local_storage = components.declare_component(
+    "zippto_local_storage",
+    path=str(Path(__file__).resolve().parent / "components" / "local_storage"),
+)
+
+PALETTE = {
+    "day": "#397DDF",
+    "night": "#E88A35",
+    "positive": "#0A997C",
+    "negative": "#D1495B",
+    "slate": "#475569",
+    "ink": "#0F172A",
+}
 
 st.set_page_config(
     page_title="Zippto Intelligence | Night Owl Analytics",
@@ -32,6 +52,263 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+
+FONT_STACK = '"Segoe UI", "Aptos", Arial, sans-serif'
+
+THEMES = {
+    "light": {
+        "background": "#F4F7FB", "surface": "#FFFFFF", "sidebar": "#EAF0F7",
+        "text": "#172B42", "muted": "#4F6278", "border": "#CBD7E4",
+        "accent": "#007F80", "subtle": "#E2F1F0", "grid": "#E0E8F0",
+        "nav_bg": "#203B54", "nav_hover": "#31536A", "nav_active": "#007575",
+        "nav_border": "#426077", "nav_text": "#F1F6FC",
+    },
+    "dark": {
+        "background": "#0D1726", "surface": "#172538", "sidebar": "#132033",
+        "text": "#E6EEF8", "muted": "#ACBDD0", "border": "#31445A",
+        "accent": "#48CBC2", "subtle": "#193D46", "grid": "#2A3B50",
+        "nav_bg": "#20354A", "nav_hover": "#2B4A61", "nav_active": "#176D70",
+        "nav_border": "#39546A", "nav_text": "#F1F6FC",
+    },
+}
+
+
+def theme_colors() -> dict[str, str]:
+    return THEMES["dark" if st.session_state.get("appearance_dark", False) else "light"]
+
+
+def inject_custom_css() -> None:
+    """Apply the selected appearance to the dashboard and its controls."""
+    css = """
+    <style>
+    .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
+        background-color: __background__ !important;
+        color: __text__ !important;
+    }
+    .stApp, [data-testid="stMarkdownContainer"], [data-testid="stWidgetLabel"],
+    [data-testid="stMetric"], [data-testid="stSidebar"] {
+        font-family: "Segoe UI", "Aptos", Arial, sans-serif !important;
+    }
+    [data-testid="stSidebar"] {
+        background: __sidebar__ !important;
+        border-right: 1px solid __border__;
+    }
+    [data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li,
+    [data-testid="stMarkdownContainer"] h1, [data-testid="stMarkdownContainer"] h2,
+    [data-testid="stMarkdownContainer"] h3, [data-testid="stWidgetLabel"] p {
+        color: __text__;
+    }
+    [data-testid="stMarkdownContainer"] p, [data-testid="stWidgetLabel"] p {
+        font-size: 0.95rem;
+        line-height: 1.5;
+    }
+    .block-container { padding-top: 1.5rem; padding-bottom: 2.5rem; }
+    .zippto-header {
+        background: linear-gradient(120deg, #13263D 0%, #184A57 100%);
+        color: #F1F6FC; padding: 1.5rem 1.7rem; border-radius: 14px;
+        margin-bottom: 1.2rem; border-left: 5px solid #36C6B8;
+        box-shadow: 0 4px 14px rgba(10, 28, 48, .12);
+    }
+
+    .zippto-header {
+        position: relative; overflow: hidden;
+        background: linear-gradient(115deg, #12263C 0%, #183A50 58%, #175E63 100%);
+        padding: 1.65rem 1.8rem; border-left: 0; border-radius: 18px;
+        border: 1px solid rgba(72, 203, 194, .35);
+        box-shadow: 0 6px 20px rgba(12, 35, 53, .15);
+    }
+    .zippto-header::before {
+        content: ""; position: absolute; inset: 0 0 0 auto; width: 43%;
+        background: repeating-radial-gradient(ellipse at 100% 45%,
+            transparent 0px, transparent 19px, rgba(120, 226, 212, .10) 20px,
+            transparent 21px, transparent 35px);
+        pointer-events: none;
+    }
+    .zippto-brand { position: relative; display: flex; align-items: center; gap: 1.15rem; }
+    .zippto-mark {
+        flex: 0 0 68px; width: 68px; height: 68px; display: grid; place-items: center;
+        border: 1px solid rgba(105, 223, 211, .55); border-radius: 19px;
+        background: rgba(72, 203, 194, .10);
+    }
+    .zippto-mark svg { width: 53px; height: 53px; }
+    .zippto-eyebrow {
+        color: #70DACE; font-size: .70rem; font-weight: 700;
+        letter-spacing: .16em; text-transform: uppercase; margin-bottom: .25rem;
+    }
+    .zippto-header .zippto-subtitle { margin: .25rem 0 0; color: #D1E3EE !important; }
+    .zippto-scope {
+        position: relative; display: flex; flex-wrap: wrap; gap: .45rem;
+        margin-top: 1.15rem; padding-top: .95rem; border-top: 1px solid rgba(209, 227, 238, .2);
+    }
+    .zippto-scope span {
+        color: #DCEAF2; background: rgba(255, 255, 255, .07);
+        border: 1px solid rgba(209, 227, 238, .2); border-radius: 999px;
+        padding: .3rem .7rem; font-size: .78rem; line-height: 1.4;
+    }
+    .zippto-scope strong { color: #FFFFFF; }
+    @media (max-width: 600px) {
+        .zippto-header { padding: 1.15rem; }
+        .zippto-brand { gap: .75rem; }
+        .zippto-mark { flex-basis: 48px; width: 48px; height: 48px; border-radius: 13px; }
+        .zippto-mark svg { width: 39px; height: 39px; }
+    }
+    .zippto-header h1 {
+        margin: 0; font-size: clamp(1.4rem, 2.5vw, 2rem); font-weight: 700;
+        line-height: 1.25; letter-spacing: -0.035em; color: #FFFFFF !important;
+    }
+    .zippto-header p { margin: .5rem 0 0; font-size: .94rem; color: #D1E3EE !important; }
+    div[data-testid="stMetric"] {
+        background: __surface__; border: 1px solid __border__; border-radius: 12px;
+        padding: .9rem 1rem; box-shadow: 0 2px 6px rgba(10, 28, 48, .06);
+    }
+    div[data-testid="stMetricLabel"] p {
+        color: __muted__ !important; font-size: .85rem !important; font-weight: 600;
+    }
+    div[data-testid="stMetricValue"] {
+        color: __text__ !important; font-size: 1.55rem; font-weight: 700;
+        font-variant-numeric: tabular-nums; letter-spacing: -.025em;
+    }
+    .insight-box {
+        background: __subtle__ !important; border: 1px solid __border__;
+        border-left: 4px solid __accent__; border-radius: 10px;
+        padding: .85rem 1rem; margin: .5rem 0 1rem; color: __text__ !important;
+        font-size: .94rem; line-height: 1.55;
+    }
+    .insight-box p, .insight-box strong { color: __text__ !important; }
+    .topic-nav-heading { margin: .3rem 0 .65rem; color: __text__; }
+    .topic-nav-heading strong { font-size: 1.15rem; font-weight: 700; }
+    .topic-nav-heading span { display: block; color: __muted__; font-size: .88rem; margin-top: .15rem; }
+    [role="tablist"]:has([data-testid="stTab"]) {
+        display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: .55rem; width: 100%; height: auto !important;
+        overflow: visible !important; padding: .2rem !important;
+        counter-reset: topic;
+    }
+    [data-testid="stTab"] {
+        counter-increment: topic; position: relative; display: flex !important;
+        align-items: center; gap: .65rem; min-width: 0; height: auto !important;
+        min-height: 3.15rem; padding: .65rem .8rem !important;
+        background: __nav_bg__ !important; border: 1px solid __nav_border__ !important;
+        border-radius: 10px; cursor: pointer; color: __nav_text__ !important;
+        transition: background-color .15s ease, border-color .15s ease;
+    }
+    [data-testid="stTab"]::before {
+        content: counter(topic, decimal-leading-zero); flex: 0 0 auto;
+        font-size: .72rem; font-weight: 700; color: __nav_text__;
+        background: rgba(255, 255, 255, .11); border-radius: 6px;
+        padding: .23rem .38rem; font-variant-numeric: tabular-nums;
+    }
+    [data-testid="stTab"]::after {
+        content: "›"; margin-left: auto; font-size: 1.25rem;
+        line-height: 1; color: __nav_text__; opacity: .8;
+    }
+    [data-testid="stTab"] [data-testid="stMarkdownContainer"] p {
+        color: __nav_text__ !important; font-size: .94rem; font-weight: 650;
+        line-height: 1.3; white-space: normal;
+    }
+    [data-testid="stTab"]:hover { background: __nav_hover__ !important; border-color: __accent__ !important; }
+    [data-testid="stTab"][aria-selected="true"] {
+        background: __nav_active__ !important; border-color: #48CBC2 !important;
+        box-shadow: 0 2px 7px rgba(0, 90, 95, .2);
+    }
+    [data-testid="stTab"]:focus-visible { outline: 2px solid __accent__; outline-offset: 2px; }
+    [data-testid="stTab"] .react-aria-SelectionIndicator { display: none !important; }
+    @media (max-width: 900px) {
+        [role="tablist"]:has([data-testid="stTab"]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 480px) {
+        [role="tablist"]:has([data-testid="stTab"]) { grid-template-columns: 1fr; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        [data-testid="stTab"] { transition: none; }
+    }
+    [data-baseweb="select"] > div, [data-baseweb="input"] > div {
+        background: __surface__ !important; color: __text__ !important;
+        border-color: __border__ !important;
+    }
+    [data-baseweb="select"] input { color: __text__ !important; }
+    [data-baseweb="tag"] { background: __subtle__ !important; color: __text__ !important; }
+    [data-baseweb="tag"] span { color: __text__ !important; }
+    [data-baseweb="popover"] [role="listbox"], [data-baseweb="popover"] li {
+        background: __surface__ !important; color: __text__ !important;
+    }
+    [data-testid="stSidebar"] hr { border-color: __border__; }
+    </style>
+    """
+    if st.session_state.get("appearance_dark", False):
+        reset_button_css = """
+        [data-testid="stSidebar"] [data-testid="stButton"] > button {
+            background-color: __surface__ !important;
+            border-color: __border__ !important;
+            color: __text__ !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stButton"] > button p {
+            color: __text__ !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stButton"] > button:hover,
+        [data-testid="stSidebar"] [data-testid="stButton"] > button:focus,
+        [data-testid="stSidebar"] [data-testid="stButton"] > button:focus-visible {
+            background-color: __subtle__ !important;
+            border-color: __accent__ !important;
+            color: __text__ !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stButton"] > button:active {
+            background-color: __sidebar__ !important;
+            border-color: __accent__ !important;
+            color: __text__ !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stButton"] > button:focus-visible {
+            outline: 2px solid __accent__ !important;
+            outline-offset: 2px;
+        }
+        """
+        css = css.replace("</style>", reset_button_css + "</style>")
+    if st.session_state.get("appearance_dark", False):
+        delta_css = """
+        [data-testid="stMetricDelta"] {
+            background-color: color-mix(in srgb, __surface__ 82%, transparent) !important;
+        }
+        [data-testid="stMetricDelta"] > svg,
+        [data-testid="stMetricDelta"] [data-testid="stMarkdownContainer"] {
+            filter: brightness(2.35);
+        }
+        [data-testid="stMetricDelta"] [data-testid="stMarkdownContainer"],
+        [data-testid="stMetricDelta"] [data-testid="stMarkdownContainer"] p {
+            color: inherit !important;
+        }
+        """
+        css = css.replace("</style>", delta_css + "</style>")
+    for name, value in theme_colors().items():
+        css = css.replace(f"__{name}__", value)
+    st.markdown(css, unsafe_allow_html=True)
+
+
+def style_fig(fig: go.Figure, title: str | None = None, unified_hover: bool = False) -> go.Figure:
+    """Match chart typography and surfaces to the active appearance."""
+    colors = theme_colors()
+    dark = st.session_state.get("appearance_dark", False)
+    layout_kwargs: dict = {
+        "template": "plotly_dark" if dark else "plotly_white",
+        "paper_bgcolor": colors["surface"],
+        "plot_bgcolor": colors["surface"],
+        "margin": dict(t=56, b=36, l=40, r=20),
+        "font": dict(family=FONT_STACK, size=13, color=colors["text"]),
+        "legend": dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1.0, title_text=""),
+    }
+    if title:
+        layout_kwargs["title"] = dict(text=title, font=dict(size=16, color=colors["text"]))
+    if unified_hover:
+        layout_kwargs["hovermode"] = "x unified"
+    fig.update_layout(**layout_kwargs)
+    fig.update_xaxes(showgrid=False, linecolor=colors["border"])
+    fig.update_yaxes(gridcolor=colors["grid"], zerolinecolor=colors["border"])
+    return fig
+
+
+def render_chart(fig: go.Figure, **kwargs) -> None:
+    """Use the figure's appearance settings for both light and dark modes."""
+    st.plotly_chart(fig, theme=None, **kwargs)
 
 
 @st.cache_data(show_spinner="Loading Zippto analytics data...")
@@ -61,7 +338,11 @@ def load_data(force_public: bool = False) -> dict:
         exp_summary = json.load(f)
 
     answers = []
-    answers_path = (REPORTS_DIR / "12_answers.json") if (REPORTS_DIR / "12_answers.json").exists() else (PUBLIC_DIR / "12_answers.json")
+    answers_path = (
+        (REPORTS_DIR / "12_answers.json")
+        if (REPORTS_DIR / "12_answers.json").exists()
+        else (PUBLIC_DIR / "12_answers.json")
+    )
     if answers_path.exists():
         with open(answers_path, "r", encoding="utf-8") as f:
             answers = json.load(f)
@@ -106,6 +387,23 @@ def resolve_public_period_scope(selected_hour_bands: list[str]) -> str | None:
     return None
 
 
+def format_weeks(weeks: list[int]) -> str:
+    """Display selected weeks without implying gaps are included."""
+    ordered = sorted(set(weeks))
+    if not ordered:
+        return "None"
+    ranges = []
+    first = last = ordered[0]
+    for week in ordered[1:]:
+        if week == last + 1:
+            last = week
+        else:
+            ranges.append(str(first) if first == last else f"{first}–{last}")
+            first = last = week
+    ranges.append(str(first) if first == last else f"{first}–{last}")
+    return ", ".join(ranges)
+
+
 def fmt_inr(val: float, decimals: int = 0) -> str:
     if pd.isna(val):
         return "—"
@@ -143,6 +441,7 @@ def compute_filtered_store_night_cost(
 
 
 def main() -> None:
+    inject_custom_css()
     force_public = os.environ.get("ZIPPTO_PUBLIC_MODE", "0") == "1"
     data = load_data(force_public=force_public)
     if not data:
@@ -162,42 +461,112 @@ def main() -> None:
     exp_summary: dict = data["exp_summary"]
     answers: list = data["answers"]
 
-    # Sidebar Filters
-    st.sidebar.title("🦉 Zippto Intelligence")
-    st.sidebar.caption(
-        "Night Owl Analytics • "
-        + ("Public Aggregated Data" if is_public else "Local Full Dataset")
-    )
+    all_weeks = sorted(orders_raw["week_num"].unique().tolist())
+    launch_weeks = [w for w in all_weeks if w >= 9]
+    all_cities = sorted(orders_raw["city"].unique().tolist())
+    all_groups = sorted(orders_raw["experiment_group"].dropna().unique().tolist())
 
+    # Hydrate filter state from browser localStorage before rendering widgets
+    ls_res = None
+    if not st.session_state.get("_ls_hydrated", False):
+        ls_res = _local_storage(
+            action="load", storage_key=STORAGE_KEY, payload="", key="zippto_ls_load"
+        )
+        if isinstance(ls_res, dict) and ls_res.get("status") == "loaded":
+            restored = validate_filter_state(
+                ls_res.get("raw"), all_weeks, all_cities, all_groups
+            )
+            st.session_state["filter_period_mode"] = restored["period_mode"]
+            st.session_state["filter_weeks"] = restored["weeks"]
+            st.session_state["filter_cities"] = restored["cities"]
+            st.session_state["filter_hour_bands"] = restored["hour_bands"]
+            st.session_state["filter_groups"] = restored["groups"]
+            st.session_state["_ls_hydrated"] = True
+            st.session_state["_ls_needs_save"] = ls_res.get("raw") is None
+
+    # Ensure defaults exist on first SSR frame or headless AppTest (without marking hydrated)
+    defaults = default_filter_state(all_weeks, all_cities, all_groups)
+    if "filter_period_mode" not in st.session_state:
+        st.session_state["filter_period_mode"] = defaults["period_mode"]
+    if "filter_weeks" not in st.session_state:
+        st.session_state["filter_weeks"] = defaults["weeks"]
+    if "filter_cities" not in st.session_state:
+        st.session_state["filter_cities"] = defaults["cities"]
+    if "filter_hour_bands" not in st.session_state:
+        st.session_state["filter_hour_bands"] = defaults["hour_bands"]
+    if "filter_groups" not in st.session_state:
+        st.session_state["filter_groups"] = defaults["groups"]
+
+    def _on_period_change() -> None:
+        mode = st.session_state["filter_period_mode"]
+        st.session_state["filter_weeks"] = (
+            launch_weeks if mode.startswith("Since Launch") else all_weeks
+        )
+
+    def _reset_filters() -> None:
+        reset_vals = default_filter_state(all_weeks, all_cities, all_groups)
+        st.session_state["filter_period_mode"] = reset_vals["period_mode"]
+        st.session_state["filter_weeks"] = reset_vals["weeks"]
+        st.session_state["filter_cities"] = reset_vals["cities"]
+        st.session_state["filter_hour_bands"] = reset_vals["hour_bands"]
+        st.session_state["filter_groups"] = reset_vals["groups"]
+        st.session_state["_ls_needs_save"] = True
+
+    # Organized Sidebar
+    st.sidebar.markdown("## 🦉 Zippto Intelligence")
+    st.sidebar.toggle("Dark mode", key="appearance_dark", help="Switch the dashboard appearance.")
+    st.sidebar.button("↺ Reset Filters", on_click=_reset_filters, width="content")
+    st.sidebar.divider()
+
+    st.sidebar.markdown("**Time Horizon**")
     period_mode = st.sidebar.radio(
         "Time Window",
-        ["Since Launch (Weeks 9–16)", "All 16 Weeks (Weeks 1–16)"],
-        index=0,
+        list(PERIOD_OPTIONS),
+        key="filter_period_mode",
+        on_change=_on_period_change,
     )
-    all_weeks = sorted(orders_raw["week_num"].unique().tolist())
-    default_weeks = [w for w in all_weeks if w >= 9] if period_mode.startswith("Since Launch") else all_weeks
-
-    selected_weeks = st.sidebar.multiselect("Weeks", options=all_weeks, default=default_weeks)
+    selected_weeks = st.sidebar.multiselect("Weeks", options=all_weeks, key="filter_weeks")
     if not selected_weeks:
-        selected_weeks = default_weeks
+        selected_weeks = launch_weeks if period_mode.startswith("Since Launch") else all_weeks
 
-    all_cities = sorted(orders_raw["city"].unique().tolist())
-    selected_cities = st.sidebar.multiselect("City", options=all_cities, default=all_cities)
+    st.sidebar.divider()
+    st.sidebar.markdown("**Market & Daypart**")
+    selected_cities = st.sidebar.multiselect("City", options=all_cities, key="filter_cities")
     if not selected_cities:
         selected_cities = all_cities
 
     selected_hour_bands = st.sidebar.multiselect(
-        "Hour Band (IST)", options=HOUR_BAND_ORDER, default=HOUR_BAND_ORDER
+        "Hour Band (IST)", options=HOUR_BAND_ORDER, key="filter_hour_bands"
     )
     if not selected_hour_bands:
         selected_hour_bands = HOUR_BAND_ORDER
 
-    all_groups = sorted(orders_raw["experiment_group"].dropna().unique().tolist())
+    st.sidebar.divider()
+    st.sidebar.markdown("**Experiment**")
     selected_groups = st.sidebar.multiselect(
-        "Experiment Group", options=all_groups, default=all_groups
+        "Experiment Group", options=all_groups, key="filter_groups"
     )
     if not selected_groups:
         selected_groups = all_groups
+
+    # Save current widget selections to localStorage once hydrated
+    if st.session_state.get("_ls_hydrated", False):
+        current_json = serialize_filter_state(
+            st.session_state["filter_period_mode"],
+            st.session_state["filter_weeks"],
+            st.session_state["filter_cities"],
+            st.session_state["filter_hour_bands"],
+            st.session_state["filter_groups"],
+        )
+        if st.session_state.get("_ls_needs_save", False) or current_json != st.session_state.get("_ls_last_saved"):
+            _local_storage(
+                action="save",
+                storage_key=STORAGE_KEY,
+                payload=current_json,
+                key="zippto_ls_save",
+            )
+            st.session_state["_ls_last_saved"] = current_json
+            st.session_state["_ls_needs_save"] = False
 
     # Filter orders
     mask = (
@@ -212,26 +581,57 @@ def main() -> None:
         store_nights, selected_cities, selected_weeks, selected_hour_bands, is_public=is_public
     )
     if len(selected_groups) == 1:
-        sn_cost_effective = float(df.loc[df["is_night"] if "is_night" in df else (df["day_or_night"] == "Night"), :].loc[lambda x: x["since_launch"], "night_store_cost_allocated"].sum())
+        sn_cost_effective = float(
+            df.loc[df["is_night"] if "is_night" in df else (df["day_or_night"] == "Night"), :]
+            .loc[lambda x: x["since_launch"], "night_store_cost_allocated"]
+            .sum()
+        )
     else:
         sn_cost_effective = raw_sn_cost
 
-    st.title("Zippto Intelligence — Night Owl Analytics")
     total_orders = int(df["orders"].sum())
-    st.caption(
-        f"Showing **{total_orders:,}** cleaned delivered orders | "
-        f"Cities: {', '.join(selected_cities)} | Weeks: {min(selected_weeks)}–{max(selected_weeks)}"
+    st.markdown(
+        f"""
+        <div class="zippto-header">
+            <div class="zippto-brand">
+                <div class="zippto-mark" aria-hidden="true">
+                    <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M7 12 L23 19 Q32 15 41 19 L57 12 L53 37 Q48 51 32 56 Q16 51 11 37 Z"
+                              stroke="#66D7CA" stroke-width="2.6" stroke-linejoin="round"/>
+                        <path d="M12 25 Q22 19 31 31 Q24 43 13 35 M52 25 Q42 19 33 31 Q40 43 51 35"
+                              stroke="#66D7CA" stroke-width="2.4" stroke-linecap="round"/>
+                        <circle cx="22" cy="31" r="4.5" fill="#FFB45B"/>
+                        <circle cx="42" cy="31" r="4.5" fill="#FFB45B"/>
+                        <path d="M28 39 L32 45 L36 39" stroke="#FFB45B" stroke-width="2.4" stroke-linejoin="round"/>
+                    </svg>
+                </div>
+                <div>
+                    <div class="zippto-eyebrow">Business Analytics</div>
+                    <h1>Zippto Intelligence</h1>
+                    <p class="zippto-subtitle">Night Owl Analytics</p>
+                </div>
+            </div>
+            <div class="zippto-scope">
+                <span><strong>{total_orders:,}</strong> delivered orders</span>
+                <span>Cities: <strong>{', '.join(selected_cities)}</strong></span>
+                <span>Weeks: <strong>{format_weeks(selected_weeks)}</strong></span>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
 
     if df.empty or total_orders == 0:
-        st.warning("No orders match the current filter selection. Adjust filters in the sidebar.")
+        st.warning("No orders match the current filter selection. Click **Reset Filters** in the sidebar.")
         st.stop()
 
     # Top-level KPIs
     total_gmv = float(df["gmv"].sum())
     total_net_gmv = float(df["net_gmv"].sum())
     aov = total_gmv / total_orders
-    total_cm = float(df["net_revenue"].sum() - df["rider_cost"].sum() - df["packaging_cost"].sum() - sn_cost_effective)
+    total_cm = float(
+        df["net_revenue"].sum() - df["rider_cost"].sum() - df["packaging_cost"].sum() - sn_cost_effective
+    )
     cm_per_order = total_cm / total_orders
     on_time_pct = 100.0 * float(df["on_time_orders"].sum()) / total_orders
 
@@ -265,6 +665,11 @@ def main() -> None:
     k5.metric("Repeat Rate", repeat_rate_str, delta=repeat_delta, delta_color="off")
     k6.metric("On-Time %", f"{on_time_pct:.2f}%")
 
+    st.markdown(
+        '<div class="topic-nav-heading"><strong>Explore analytics</strong>'
+        '<span>Select a topic to view its charts and insights.</span></div>',
+        unsafe_allow_html=True,
+    )
     tabs = st.tabs(
         [
             "Business Overview",
@@ -281,7 +686,17 @@ def main() -> None:
 
     # 1. Business Overview
     with tabs[0]:
-        st.subheader("Weekly Trajectory: Orders & Contribution Margin")
+        night_orders_slice = int(df.loc[df["day_or_night"] == "Night", "orders"].sum())
+        night_share_slice = 100.0 * night_orders_slice / total_orders
+        st.markdown(
+            f"<div class='insight-box'><strong>Executive Snapshot:</strong> In the active slice, "
+            f"Night Owl accounts for <strong>{night_share_slice:.2f}%</strong> of volume "
+            f"(<strong>{night_orders_slice:,}</strong> orders), with blended Net GMV of "
+            f"<strong>{fmt_inr(total_net_gmv)}</strong> and contribution margin of "
+            f"<strong>₹{cm_per_order:,.2f}/order</strong>.</div>",
+            unsafe_allow_html=True,
+        )
+
         wk = df.groupby(["week_num", "day_or_night"], as_index=False).agg(
             orders=("orders", "sum"),
             net_gmv=("net_gmv", "sum"),
@@ -295,12 +710,11 @@ def main() -> None:
             y="orders",
             color="day_or_night",
             barmode="stack",
-            title="Delivered Orders by Week (Day vs Night)",
             labels={"week_num": "Week Number", "orders": "Delivered Orders", "day_or_night": "Period"},
-            color_discrete_map={"Day": "#2563EB", "Night": "#FF5A1F"},
+            color_discrete_map={"Day": PALETTE["day"], "Night": PALETTE["night"]},
         )
         fig_wk.add_vline(x=8.5, line_dash="dash", line_color="#64748B", annotation_text="Night Owl Launch (Wk 9)")
-        st.plotly_chart(fig_wk, width="stretch")
+        render_chart(style_fig(fig_wk, "Delivered Orders by Week (Day vs Night)", unified_hover=True), width="stretch")
 
         c1, c2 = st.columns(2)
         with c1:
@@ -310,10 +724,10 @@ def main() -> None:
                 x="week_num",
                 y=["gmv", "net_gmv"],
                 markers=True,
-                title="Weekly Gross GMV vs Net GMV (₹)",
                 labels={"week_num": "Week", "value": "INR (₹)", "variable": "Metric"},
+                color_discrete_map={"gmv": theme_colors()["text"], "net_gmv": PALETTE["day"]},
             )
-            st.plotly_chart(fig_gmv, width="stretch")
+            render_chart(style_fig(fig_gmv, "Weekly Gross GMV vs Net GMV (₹)", unified_hover=True), width="stretch")
         with c2:
             wk_tot = df.groupby("week_num", as_index=False).agg(
                 orders=("orders", "sum"),
@@ -344,14 +758,14 @@ def main() -> None:
                 x="week_num",
                 y="cm_per_order",
                 markers=True,
-                title="Blended Contribution Margin per Order by Week (₹)",
                 labels={"week_num": "Week", "cm_per_order": "CM / Order (₹)"},
+                color_discrete_sequence=[PALETTE["night"]],
             )
-            st.plotly_chart(fig_cm, width="stretch")
+            render_chart(style_fig(fig_cm, "Blended Contribution Margin per Order by Week (₹)", unified_hover=True), width="stretch")
 
     # 2. Orders & GMV
     with tabs[1]:
-        st.subheader("Daily Orders & GMV Drill-Down")
+        st.subheader("Daily Orders & Hourly Demand Profile")
         daily = df.groupby(["date_ist", "day_or_night"], as_index=False).agg(
             orders=("orders", "sum"), gmv=("gmv", "sum"), net_gmv=("net_gmv", "sum")
         )
@@ -360,10 +774,10 @@ def main() -> None:
             x="date_ist",
             y="orders",
             color="day_or_night",
-            title="Daily Delivered Orders (Day vs Night)",
-            color_discrete_map={"Day": "#2563EB", "Night": "#FF5A1F"},
+            labels={"date_ist": "Date (IST)", "orders": "Orders"},
+            color_discrete_map={"Day": PALETTE["day"], "Night": PALETTE["night"]},
         )
-        st.plotly_chart(fig_daily, width="stretch")
+        render_chart(style_fig(fig_daily, "Daily Delivered Orders (Day vs Night)", unified_hover=True), width="stretch")
 
         hr = df.groupby("hour_ist", as_index=False).agg(orders=("orders", "sum"), gmv=("gmv", "sum"))
         hr["Period"] = np.where(hr["hour_ist"].isin([0, 1, 2, 3]), "Night (00-03)", "Day (04-23)")
@@ -372,15 +786,13 @@ def main() -> None:
             x="hour_ist",
             y="orders",
             color="Period",
-            title="Hourly Order Volume Distribution (IST)",
             labels={"hour_ist": "Hour of Day (IST)", "orders": "Orders"},
-            color_discrete_map={"Day (04-23)": "#2563EB", "Night (00-03)": "#FF5A1F"},
+            color_discrete_map={"Day (04-23)": PALETTE["day"], "Night (00-03)": PALETTE["night"]},
         )
-        st.plotly_chart(fig_hr, width="stretch")
+        render_chart(style_fig(fig_hr, "Hourly Order Volume Distribution (IST)"), width="stretch")
 
     # 3. City Performance
     with tabs[2]:
-        st.subheader("City Performance & Drill-Down")
         city_agg = df.groupby("city", as_index=False).agg(
             orders=("orders", "sum"),
             gross_gmv=("gmv", "sum"),
@@ -416,6 +828,15 @@ def main() -> None:
         city_agg["refund_rate_pct"] = 100.0 * city_agg["refund_gmv"] / city_agg["gross_gmv"]
         city_agg = city_agg.sort_values("net_gmv", ascending=False)
 
+        top_city = city_agg.iloc[0]
+        st.markdown(
+            f"<div class='insight-box'><strong>City Takeaway:</strong> <strong>{top_city['city']}</strong> leads "
+            f"with <strong>{fmt_inr(top_city['net_gmv'])}</strong> Net GMV across "
+            f"<strong>{int(top_city['orders']):,}</strong> orders (blended CM: "
+            f"<strong>₹{top_city['cm_per_order']:,.2f}/order</strong>).</div>",
+            unsafe_allow_html=True,
+        )
+
         c1, c2 = st.columns(2)
         with c1:
             fig_c1 = px.bar(
@@ -423,10 +844,9 @@ def main() -> None:
                 x="city",
                 y="net_gmv",
                 color="city",
-                title="Net GMV by City (₹)",
                 labels={"net_gmv": "Net GMV (₹)", "city": "City"},
             )
-            st.plotly_chart(fig_c1, width="stretch")
+            render_chart(style_fig(fig_c1, "Net GMV by City (₹)"), width="stretch")
         with c2:
             night_sub = df[df["day_or_night"] == "Night"]
             if not night_sub.empty:
@@ -451,10 +871,9 @@ def main() -> None:
                     y="night_cm_per_order",
                     color="night_cm_per_order",
                     color_continuous_scale="RdYlGn",
-                    title="Night Contribution Margin per Order by City (₹)",
                     labels={"night_cm_per_order": "Night CM / Order (₹)", "city": "City"},
                 )
-                st.plotly_chart(fig_c2, width="stretch")
+                render_chart(style_fig(fig_c2, "Night Contribution Margin per Order by City (₹)"), width="stretch")
             else:
                 st.info("No night orders in current filter selection.")
 
@@ -514,10 +933,9 @@ def main() -> None:
             y="cm_per_order",
             color="cm_per_order",
             color_continuous_scale="RdYlGn",
-            title="Contribution Margin per Order by Hour Band (₹)",
             labels={"hour_band": "Hour Band (IST)", "cm_per_order": "CM / Order (₹)"},
         )
-        st.plotly_chart(fig_hb, width="stretch")
+        render_chart(style_fig(fig_hb, "Contribution Margin per Order by Hour Band (₹)"), width="stretch")
 
         st.markdown("**Per-Order Economics Breakdown by Hour Band (₹)**")
         st.dataframe(
@@ -569,6 +987,18 @@ def main() -> None:
         dn["refund_rate_pct"] = 100.0 * dn["refund_gmv"] / dn["gmv"]
         dn["order_share_pct"] = 100.0 * dn["orders"] / dn["orders"].sum()
 
+        if set(dn["day_or_night"]) == {"Day", "Night"}:
+            d_row = dn[dn["day_or_night"] == "Day"].iloc[0]
+            n_row = dn[dn["day_or_night"] == "Night"].iloc[0]
+            st.markdown(
+                f"<div class='insight-box'><strong>Day vs Night Tradeoff:</strong> Night orders deliver faster "
+                f"(<strong>{n_row['on_time_pct']:.2f}%</strong> vs <strong>{d_row['on_time_pct']:.2f}%</strong> on-time), "
+                f"but carry lower AOV (<strong>₹{n_row['aov']:,.2f}</strong> vs <strong>₹{d_row['aov']:,.2f}</strong>) and "
+                f"higher fixed + rider costs, resulting in <strong>₹{n_row['cm_per_order']:,.2f}/order</strong> vs "
+                f"<strong>₹{d_row['cm_per_order']:,.2f}/order</strong>.</div>",
+                unsafe_allow_html=True,
+            )
+
         st.dataframe(
             dn[
                 [
@@ -606,11 +1036,10 @@ def main() -> None:
             color="day_or_night",
             facet_col="metric",
             facet_col_wrap=2,
-            title="Day vs Night Key Metrics",
-            color_discrete_map={"Day": "#2563EB", "Night": "#FF5A1F"},
+            color_discrete_map={"Day": PALETTE["day"], "Night": PALETTE["night"]},
         )
         fig_dn.update_yaxes(matches=None)
-        st.plotly_chart(fig_dn, width="stretch")
+        render_chart(style_fig(fig_dn, "Day vs Night Key Metrics"), width="stretch")
 
     # 6. Customer Repeat Behaviour
     with tabs[5]:
@@ -693,11 +1122,10 @@ def main() -> None:
                 bucket_df,
                 x="order_bucket",
                 y="customers",
-                title="Night Order Frequency Distribution per Night Buyer",
                 labels={"order_bucket": "Night Orders Placed", "customers": "Customers"},
-                color_discrete_sequence=["#FF5A1F"],
+                color_discrete_sequence=[PALETTE["night"]],
             )
-            st.plotly_chart(fig_rep, width="stretch")
+            render_chart(style_fig(fig_rep, "Night Order Frequency Distribution per Night Buyer"), width="stretch")
 
     # 7. Refunds & Delivery Performance
     with tabs[6]:
@@ -714,10 +1142,10 @@ def main() -> None:
                 y="refund_rate_pct",
                 color="day_or_night",
                 markers=True,
-                title="Weekly Refund Rate (% of GMV)",
-                color_discrete_map={"Day": "#2563EB", "Night": "#FF5A1F"},
+                labels={"week_num": "Week", "refund_rate_pct": "Refund Rate (%)"},
+                color_discrete_map={"Day": PALETTE["day"], "Night": PALETTE["night"]},
             )
-            st.plotly_chart(fig_ref, width="stretch")
+            render_chart(style_fig(fig_ref, "Weekly Refund Rate (% of GMV)", unified_hover=True), width="stretch")
         with c2:
             sla_wk = df.groupby(["week_num", "day_or_night"], as_index=False).agg(
                 orders=("orders", "sum"), on_time_orders=("on_time_orders", "sum")
@@ -729,10 +1157,10 @@ def main() -> None:
                 y="on_time_pct",
                 color="day_or_night",
                 markers=True,
-                title="Weekly On-Time Delivery %",
-                color_discrete_map={"Day": "#2563EB", "Night": "#FF5A1F"},
+                labels={"week_num": "Week", "on_time_pct": "On-Time (%)"},
+                color_discrete_map={"Day": PALETTE["day"], "Night": PALETTE["night"]},
             )
-            st.plotly_chart(fig_sla, width="stretch")
+            render_chart(style_fig(fig_sla, "Weekly On-Time Delivery %", unified_hover=True), width="stretch")
 
     # 8. Free-Delivery Experiment
     with tabs[7]:
@@ -740,6 +1168,15 @@ def main() -> None:
         bal = exp_summary["balance"]
         eff = exp_summary["effects"]
         nov = exp_summary["novelty_decay"]
+
+        st.markdown(
+            f"<div class='insight-box'><strong>Experiment Verdict:</strong> Free night delivery lifted overall "
+            f"night orders/user by <strong>+{eff['night_orders_per_user']['rel_lift_pct']:.2f}%</strong>, "
+            f"but the effect decayed at <strong>{nov['lift_pct_slope_per_week']:.2f} pp/week</strong> from "
+            f"<strong>+{nov['week9_lift_pct']:.1f}%</strong> (Week 9) to <strong>{nov['week16_lift_pct']:.2f}%</strong> "
+            f"(Week 16, p = 0.994), while worsening Night CM by <strong>₹{eff['night_cm_per_order']['diff']:.2f}/order</strong>.</div>",
+            unsafe_allow_html=True,
+        )
 
         e1, e2, e3, e4 = st.columns(4)
         e1.metric(
@@ -772,16 +1209,16 @@ def main() -> None:
                 y=exp_weekly["lift_pct"],
                 mode="lines+markers",
                 name="Weekly Lift (%)",
-                line=dict(color="#FF5A1F", width=3),
+                line=dict(color=PALETTE["night"], width=3),
+                marker=dict(size=8),
             )
         )
         fig_nov.add_hline(y=0, line_dash="dash", line_color="#64748B")
-        fig_nov.update_layout(
-            title="Weekly Free-Delivery Lift in Night Orders per Assigned User (%) — Novelty Decay",
-            xaxis_title="Week Number (Launch = Week 9)",
-            yaxis_title="Lift vs Control (%)",
+        fig_nov.update_layout(xaxis_title="Week Number (Launch = Week 9)", yaxis_title="Lift vs Control (%)")
+        render_chart(
+            style_fig(fig_nov, "Weekly Free-Delivery Lift in Night Orders per Assigned User (%) — Novelty Decay", unified_hover=True),
+            width="stretch",
         )
-        st.plotly_chart(fig_nov, width="stretch")
 
         st.markdown("**Pre-Treatment Randomisation Balance (Weeks 1–8)**")
         bal_rows = [

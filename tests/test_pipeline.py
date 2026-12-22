@@ -177,3 +177,57 @@ def test_public_cloud_mode_parity(monkeypatch):
     at_public.sidebar.multiselect[0].set_value([9, 10]).run()
     assert at_public.metric[4].value == "Unavailable"
 
+    # Reset Filters button restores default Since Launch state (173,726 orders)
+    at_public.sidebar.button[0].click().run()
+    assert not at_public.exception
+    assert at_public.metric[0].value == "173,726"
+
+
+def test_filter_state_validation_and_versioning():
+    """Verify saved filter state validation, outdated version fallback, and empty [] preservation."""
+    from dashboard.filter_state import (
+        CONFIG_VERSION,
+        HOUR_BAND_ORDER,
+        default_filter_state,
+        serialize_filter_state,
+        validate_filter_state,
+    )
+
+    all_weeks = list(range(1, 17))
+    all_cities = ["Bengaluru", "Gurugram", "Hyderabad", "Mumbai"]
+    all_groups = ["control", "free_delivery"]
+    defaults = default_filter_state(all_weeks, all_cities, all_groups)
+
+    # 1. Missing / corrupted JSON -> defaults
+    assert validate_filter_state(None, all_weeks, all_cities, all_groups) == defaults
+    assert validate_filter_state("{bad json", all_weeks, all_cities, all_groups) == defaults
+
+    # 2. Outdated version -> defaults
+    outdated = json.dumps({"version": 999, "cities": ["Hyderabad"], "weeks": [12]})
+    assert validate_filter_state(outdated, all_weeks, all_cities, all_groups) == defaults
+
+    # 3. Valid custom selection + unknown item ignored
+    raw = serialize_filter_state(
+        "All 16 Weeks (Weeks 1–16)",
+        [12, 99],  # 99 is invalid
+        ["Hyderabad", "Atlantis"],  # Atlantis is invalid
+        ["00-03 (Night)"],
+        ["free_delivery"],
+    )
+    # Manually inject invalid items to test filtering
+    restored = validate_filter_state(raw, all_weeks, all_cities, all_groups)
+    assert restored["version"] == CONFIG_VERSION
+    assert restored["period_mode"] == "All 16 Weeks (Weeks 1–16)"
+    assert restored["weeks"] == [12]
+    assert restored["cities"] == ["Hyderabad"]
+    assert restored["hour_bands"] == ["00-03 (Night)"]
+    assert restored["groups"] == ["free_delivery"]
+
+    # 4. Intentionally empty [] selection is preserved
+    empty_raw = serialize_filter_state(
+        "Since Launch (Weeks 9–16)", [], ["Bengaluru"], HOUR_BAND_ORDER, all_groups
+    )
+    restored_empty = validate_filter_state(empty_raw, all_weeks, all_cities, all_groups)
+    assert restored_empty["weeks"] == []
+    assert restored_empty["cities"] == ["Bengaluru"]
+
